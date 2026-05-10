@@ -29,6 +29,7 @@ tsh> ./myspin 3 &
 tsh> jobs
 [1] (26256) Running ./myspin 2 &
 [2] (26258) Running ./myspin 3 &
+
 ./sdriver.pl -t trace06.txt -s ./tsh -a "-p"
 #
 # trace06.txt - Forward SIGINT to foreground job.

@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <errno.h>
 
+
 /* Misc manifest constants */
 #define MAXLINE    1024   /* max line size */
 #define MAXARGS     128   /* max args on a command line */
@@ -196,20 +197,21 @@ void eval(char *cmdline)
         }
 
         /* Parent process */
-        sigprocmask(SIG_BLOCK, &mask_all, &prev_one);
+        sigprocmask(SIG_BLOCK, &mask_all, NULL);
+        addjob(jobs, pid, bg ? BG : FG, cmdline);
+        sigprocmask(SIG_SETMASK, &prev_one, NULL);
         if (!bg) {
-            int status;
-            if (waitpid(pid, &status, 0) < 0) {
-                unix_error("waitfg:waitpid error");
+            // int status;
+            // waitpid(pid, &status, 0);/* 不会马上转移控制 */
+            while(pid == fgpid(jobs)) { /* 只要当前进程一直在jobs中就suspend */
+                sigsuspend(&prev_one); /* 显式等待子进程结束，然后转移控制到handler删除job */
             }
+        
         }else {
-            addjob(jobs, pid, BG, cmdline);
             int jid = nextjid;
             printf("[%d] (%d) %s", --jid, pid, cmdline);
         }
-
-        sigprocmask(SIG_SETMASK, &prev_one, NULL);
-
+        
     }
 
     return;
@@ -327,17 +329,18 @@ void waitfg(pid_t pid)
 void sigchld_handler(int sig) 
 {
     int olderrno = errno;
+    int status;
     sigset_t mask_all, prev_all;
     pid_t pid;
 
     sigfillset(&mask_all);
-    while((pid = waitpid(-1, NULL, 0)) > 0) { /* Reap all the zombie child */
-        sigprocmask(SIG_BLOCK, &mask_all, &prev_all);
-        deletejob(jobs, pid);
-        sigprocmask(SIG_SETMASK, &prev_all, NULL);
-    }
-    if (errno != ECHILD) {
-        unix_error("waitpid error");
+    while((pid = waitpid(-1, &status, WNOHANG)) > 0) { /* Reap all the zombie child */
+        if (WIFEXITED(status)) {
+            sigprocmask(SIG_BLOCK, &mask_all, &prev_all);
+            deletejob(jobs, pid);
+            sigprocmask(SIG_SETMASK, &prev_all, NULL);
+        }
+    
     }
     errno = olderrno;
     return;
@@ -350,6 +353,22 @@ void sigchld_handler(int sig)
  */
 void sigint_handler(int sig) 
 {
+    int olderrno = errno;
+    sigset_t mask_all, prev_all;
+    pid_t pid;
+
+    sigfillset(&mask_all);
+    sigprocmask(SIG_BLOCK, &mask_all, &prev_all);
+
+    pid = fgpid(jobs);/* 获取当前前台进程的pid */
+    kill(pid, SIGINT);/* 转发tsh捕获的SIGINT */
+    int jid = nextjid;
+    printf("Job [%d] (%d) terminated by signal %d\n", --jid, pid, SIGINT);
+    deletejob(jobs, pid);
+
+    sigprocmask(SIG_SETMASK, &prev_all, NULL);
+
+    errno = olderrno;
     return;
 }
 
