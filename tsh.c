@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 /* 
  * tsh - A tiny shell program with job control
  * 
@@ -157,14 +158,59 @@ int main(int argc, char **argv)
  * 
  * If the user has requested a built-in command (quit, jobs, bg or fg)
  * then execute it immediately. Otherwise, fork a child process and
- * run the job in the context of the child. If the job is running in
- * the foreground, wait for it to terminate and then return.  Note:
+ * run the job in the context of the child. 
+ * If the job is running in
+ * the foreground, wait for it to terminate and then return.  
+ * Note:
  * each child process must have a unique process group ID so that our
  * background children don't receive SIGINT (SIGTSTP) from the kernel
  * when we type ctrl-c (ctrl-z) at the keyboard.  
 */
 void eval(char *cmdline) 
 {
+    char *argv[MAXARGS];
+    char buff[MAXLINE];
+    int bg; /* 1 if request a BG job*/
+    pid_t pid;
+    sigset_t mask_all, mask_one, prev_one;
+
+    sigfillset(&mask_all);
+    sigemptyset(&mask_one);
+    sigaddset(&mask_one, SIGCHLD);
+
+    strcpy(buff, cmdline);/* 加载命令到缓冲区 */
+    bg = parseline(buff, argv);/* 解析命令 */
+    if (argv[0] == NULL) { 
+        return;
+    }
+
+    if (!builtin_cmd(argv)) { /* not a builtin_cmd */
+        sigprocmask(SIG_BLOCK, &mask_one, &prev_one); /* Block SIGCHLD*/
+        if ((pid = fork()) == 0) { /* Child process */
+            sigprocmask(SIG_SETMASK, &prev_one, NULL); /* Unblock SIGCHLD*/
+            if(execve(argv[0], argv, environ) < 0) {
+                printf("Command %s not found.\n", argv[0]);
+                exit(0);
+            }
+        }
+
+        /* Parent process */
+        sigprocmask(SIG_BLOCK, &mask_all, &prev_one);
+        
+        addjob(jobs, pid, bg == 1 ? BG: FG, cmdline);
+        if (!bg) {
+            int status;
+            if (waitpid(pid, &status, 0) < 0) {
+                unix_error("waitfg:waitpid error");
+            }
+        }else {
+            printf("[%d] (%d) %s", --nextjid, pid, cmdline);
+        }
+
+        sigprocmask(SIG_SETMASK, &prev_one, NULL);
+
+    }
+
     return;
 }
 
@@ -231,6 +277,22 @@ int parseline(const char *cmdline, char **argv)
  */
 int builtin_cmd(char **argv) 
 {
+    if (!strcmp(argv[0], "quit")) {
+        exit(0);
+    }
+
+    if (!strcmp(argv[0], "jobs")) {
+        listjobs(jobs);        
+        return;
+    }
+
+    if (!strcmp(argv[0], "bg")) {
+        return;
+    }
+
+    if (!strcmp(argv[0], "fg")) {
+        return;
+    }
     return 0;     /* not a builtin command */
 }
 
