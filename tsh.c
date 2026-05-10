@@ -188,6 +188,7 @@ void eval(char *cmdline)
         sigprocmask(SIG_BLOCK, &mask_one, &prev_one); /* Block SIGCHLD*/
         if ((pid = fork()) == 0) { /* Child process */
             sigprocmask(SIG_SETMASK, &prev_one, NULL); /* Unblock SIGCHLD*/
+            setpgid(0,0);
             if(execve(argv[0], argv, environ) < 0) {
                 printf("Command %s not found.\n", argv[0]);
                 exit(0);
@@ -196,15 +197,15 @@ void eval(char *cmdline)
 
         /* Parent process */
         sigprocmask(SIG_BLOCK, &mask_all, &prev_one);
-        
-        addjob(jobs, pid, bg == 1 ? BG: FG, cmdline);
         if (!bg) {
             int status;
             if (waitpid(pid, &status, 0) < 0) {
                 unix_error("waitfg:waitpid error");
             }
         }else {
-            printf("[%d] (%d) %s", --nextjid, pid, cmdline);
+            addjob(jobs, pid, BG, cmdline);
+            int jid = nextjid;
+            printf("[%d] (%d) %s", --jid, pid, cmdline);
         }
 
         sigprocmask(SIG_SETMASK, &prev_one, NULL);
@@ -282,16 +283,16 @@ int builtin_cmd(char **argv)
     }
 
     if (!strcmp(argv[0], "jobs")) {
-        listjobs(jobs);        
-        return;
+        listjobs(jobs);     
+        return 1;
     }
 
     if (!strcmp(argv[0], "bg")) {
-        return;
+        return 1;
     }
 
     if (!strcmp(argv[0], "fg")) {
-        return;
+        return 1;
     }
     return 0;     /* not a builtin command */
 }
@@ -325,6 +326,20 @@ void waitfg(pid_t pid)
  */
 void sigchld_handler(int sig) 
 {
+    int olderrno = errno;
+    sigset_t mask_all, prev_all;
+    pid_t pid;
+
+    sigfillset(&mask_all);
+    while((pid = waitpid(-1, NULL, 0)) > 0) { /* Reap all the zombie child */
+        sigprocmask(SIG_BLOCK, &mask_all, &prev_all);
+        deletejob(jobs, pid);
+        sigprocmask(SIG_SETMASK, &prev_all, NULL);
+    }
+    if (errno != ECHILD) {
+        unix_error("waitpid error");
+    }
+    errno = olderrno;
     return;
 }
 
@@ -502,6 +517,31 @@ void listjobs(struct job_t *jobs)
 	}
     }
 }
+
+
+void listbgjobs(struct job_t *jobs) 
+{
+    int i;
+    
+    for (i = 0; i < MAXJOBS; i++) {
+	if (jobs[i].pid != 0) {
+	    printf("[%d] (%d) ", jobs[i].jid, jobs[i].pid);
+	    switch (jobs[i].state) {
+		case BG: 
+		    printf("Running ");
+		    break;
+		case ST: 
+		    printf("Stopped ");
+		    break;
+	    default:
+		    printf("listjobs: Internal error: job[%d].state=%d ", 
+			   i, jobs[i].state);
+	    }
+	    printf("%s", jobs[i].cmdline);
+	}
+    }
+}
+
 /******************************
  * end job list helper routines
  ******************************/
