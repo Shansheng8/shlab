@@ -119,6 +119,7 @@ tsh> /bin/ps a
 26305 pts/3    T      0:00 ./mysplit 4
 26306 pts/3    T      0:00 ./mysplit 4
 26309 pts/3    R      0:00 /bin/ps a
+
 ./sdriver.pl -t trace13.txt -s ./tsh -a "-p"
 #
 # trace13.txt - Restart every stopped process in process group
